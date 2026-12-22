@@ -1,0 +1,55 @@
+name: Java tests and coverage
+on:
+  push:
+    branches: [main]
+    paths: ['spring-boot-webflux-client/**', '.github/workflows/java-coverage.yml']
+  pull_request:
+    paths: ['spring-boot-webflux-client/**', '.github/workflows/java-coverage.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: spring-boot-webflux-client
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run Maven tests with JaCoCo
+        run: |
+          mvn -B -ntp org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.13:report
+      - name: Summarize line coverage
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          suites = [ET.parse(p).getroot() for p in Path('target/surefire-reports').glob('TEST-*.xml')]
+          for attr in ('tests','failures','errors','skipped'):
+              print(f"- {attr.title()} — {sum(int(s.get(attr,0)) for s in suites)}")
+          report = Path('target/site/jacoco/jacoco.xml')
+          if report.exists():
+              counter = ET.parse(report).find("counter[@type='LINE']")
+              if counter is not None:
+                  hits = int(counter.get('covered'))
+                  lines = hits + int(counter.get('missed'))
+                  if lines:
+                      print(f"- Line coverage — {hits}/{lines} ({hits/lines:.1%})")
+          else:
+              print("- Coverage unavailable. Check the test output.")
+          PY
+          cat "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jacoco-html
+          path: spring-boot-webflux-client/target/site/jacoco/
+          if-no-files-found: warn
